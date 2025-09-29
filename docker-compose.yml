@@ -1,0 +1,81 @@
+services:
+  db:
+    image: ankane/pgvector:latest
+    container_name: finance_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: finance
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: finance_redis
+    ports:
+      - "6379:6379"
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    container_name: finance_server
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      agent:
+        condition: service_started
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/finance?schema=public
+      - REDIS_URL=redis://redis:6379
+      - AGENT_URL=http://agent:8000
+      - JWT_SECRET=change_me
+      - NODE_ENV=production
+    ports:
+      - "3001:3001"
+    command: ["node", "dist/main.js"]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: finance_web
+    depends_on:
+      - server
+    environment:
+      - NEXT_PUBLIC_API_BASE=http://server:3001
+      - NODE_ENV=production
+    ports:
+      - "3000:3000"
+
+  agent:
+    build:
+      context: .
+      dockerfile: apps/agent/Dockerfile
+    container_name: finance_agent
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/finance?schema=public
+      - OPENAI_API_KEY=
+      - TAVILY_API_KEY=
+    depends_on:
+      redis:
+        condition: service_started
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+volumes:
+  db_data:
+
+
